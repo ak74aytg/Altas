@@ -3,7 +3,7 @@
 import os
 import subprocess
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -84,8 +84,11 @@ def _python_sources(repo: list[str], commit_sha: str) -> Iterator[tuple[str, byt
         raise IngestionError("Could not read Python source files from Git.") from error
 
 
-def ingest_repository(repository_url: str, ref: str | None = None) -> RepositorySnapshot:
-    """Analyze tracked .py and .pyi files at HEAD or a selected Git ref."""
+@contextmanager
+def open_repository(
+    repository_url: str, ref: str | None = None
+) -> Iterator[tuple[str, Iterator[tuple[str, bytes]]]]:
+    """Yield a pinned commit and its tracked Python sources while the clone is open."""
     if not repository_url or "\0" in repository_url:
         raise IngestionError("A valid Git repository URL or local path is required.")
     if ref is not None and (not ref or "\0" in ref):
@@ -108,5 +111,10 @@ def ingest_repository(repository_url: str, ref: str | None = None) -> Repository
             raise IngestionError(resolution_error)
 
         with closing(_python_sources(repo, commit_sha)) as sources:
-            files = [parse_python(path, content) for path, content in sources]
-        return RepositorySnapshot(commit_sha, files)
+            yield commit_sha, sources
+
+
+def ingest_repository(repository_url: str, ref: str | None = None) -> RepositorySnapshot:
+    """Analyze tracked .py and .pyi files at HEAD or a selected Git ref."""
+    with open_repository(repository_url, ref) as (commit_sha, sources):
+        return RepositorySnapshot(commit_sha, [parse_python(path, content) for path, content in sources])

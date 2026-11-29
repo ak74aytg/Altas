@@ -56,15 +56,28 @@ class PythonFile:
     error: ParseError | None = None
 
 
+def decode_python(content: bytes) -> str:
+    """Decode a source blob using its Python encoding cookie and universal newlines."""
+    normalized = content.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    header = io.BytesIO(normalized)
+
+    def read_header_line() -> bytes:
+        # A comment before the cookie can contain bytes in the declared encoding.
+        return header.readline().decode("utf-8", errors="replace").encode("utf-8")
+
+    encoding, _ = tokenize.detect_encoding(read_header_line)
+    return normalized.decode(encoding)
+
+
 def _decorator_lines(content: bytes) -> list[int]:
     """Find decorator markers, including those above a parenthesized expression."""
-    source = io.BytesIO(content.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+    source = io.StringIO(decode_python(content))
     lines: list[int] = []
     statement_start = True
-    for token in tokenize.tokenize(source.readline):
+    for token in tokenize.generate_tokens(source.readline):
         if token.type == tokenize.NEWLINE:
             statement_start = True
-        elif token.type not in (tokenize.ENCODING, tokenize.INDENT, tokenize.DEDENT, tokenize.NL, tokenize.COMMENT):
+        elif token.type not in (tokenize.INDENT, tokenize.DEDENT, tokenize.NL, tokenize.COMMENT):
             if statement_start and token.type == tokenize.OP and token.string == "@":
                 lines.append(token.start[0])
             statement_start = False

@@ -75,10 +75,10 @@ def _load_snapshot(database: sqlite3.Connection, commit_sha: str) -> IndexedComm
 
 
 def index_repository(
-    repository: str, ref: str | None = None, *, index_dir: Path = DEFAULT_INDEX_DIR
+    repository: str, ref: str | None = None, *, index_dir: Path = DEFAULT_INDEX_DIR, public_github: bool = False
 ) -> IndexedCommit:
     """Build a persistent index for the revision and publish it once complete."""
-    with open_repository(repository, ref) as (commit_sha, sources):
+    with open_repository(repository, ref, public_github=public_github) as (commit_sha, sources):
         target = _index_path(index_dir, repository, commit_sha)
         if target.exists():
             with open_catalog(target) as database:

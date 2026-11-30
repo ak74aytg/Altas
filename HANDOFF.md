@@ -1,10 +1,10 @@
 # Altas engineering handoff
 
-This file captures implementation and verification through Sprint 1.3. The code baseline is Git commit `abff512`. [project.md](project.md) describes the broader roadmap. Use this handoff and the current source when resuming work in a new chat.
+This file captures Sprints 1.1–1.3 and the HTTP API and React frontend added for the demo. [project.md](project.md) describes the broader roadmap. Use this handoff and the current source when resuming work in a new chat.
 
 ## Project goal
 
-Altas is a local Python CLI for repository intelligence. Given a Git repository and a revision, it indexes Python functions and lets a developer find implementation details by name or behavior. Explanations pair each finding with source references and surface questions the retrieved evidence leaves unresolved.
+Altas is a Python repository intelligence engine with a web workspace, HTTP API, and CLI. Given a Git repository and a revision, it indexes Python functions and lets a developer find implementation details by name or behavior. Explanations pair each finding with source references and surface questions the retrieved evidence leaves unresolved.
 
 ## Completed work
 
@@ -52,15 +52,69 @@ Set `GROQ_API_KEY` in the process environment before running `explain` on a comm
 
 The baseline commit tracks a file named `.env` despite its ignore entry. Keep credential values out of handoffs, prompts, and command examples.
 
+## HTTP API for the demo
+
+[app/api/__main__.py](app/api/__main__.py) starts the aiohttp service on `http://127.0.0.1:8000` by default. [service.py](app/api/service.py) defines the API routes. [jobs.py](app/api/jobs.py) stores job status in `api-jobs.sqlite3` under the index directory. Run one API process per index directory.
+
+Set `GROQ_API_KEY` in the server environment for questions on indexed code. On the VPS, Nginx will terminate HTTPS and forward requests to the API over HTTP.
+
+```bash
+python3 -m app.api
+```
+
+Call the API from a second shell.
+
+```bash
+API=http://127.0.0.1:8000
+curl "$API/health"
+curl "$API/repositories" \
+  -H 'Content-Type: application/json' \
+  -d '{"repository_url":"https://github.com/pallets/click"}'
+
+# Copy id from the response, then poll until status is ready.
+ID='<repository job id>'
+curl "$API/repositories/$ID"
+curl "$API/repositories/$ID/questions" \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"Where and how are command-line options parsed?"}'
+```
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /health` | `200` with `status: ok`. |
+| `POST /repositories` | `202` with the job ID and a `Location` header. Accepts the HTTPS root URL of a public GitHub repository. |
+| `GET /repositories/{id}` | Job status is `queued`, `indexing`, `ready`, or `failed`. A ready job includes its commit SHA and function count. |
+| `POST /repositories/{id}/questions` | The Sprint 1.3 explanation JSON for the ready job’s commit, or `409` while the job is unavailable for questions. |
+
+Invalid request fields return `422`, unknown job IDs return `404`, and capacity limits return `429`. Explanation provider errors return `502`. The API checks anonymous access and shallow-clones the default branch. Completed job IDs retain their original commit across server restarts and later indexing requests. Questions are independent. For a separate browser frontend, pass `--allow-origin` for each exact origin.
+
+## React frontend
+
+Start the Python API from the repository root with `python3 -m app.api`. Use an environment with the Python dependencies and set `GROQ_API_KEY` for questions. In a second shell, run the frontend.
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open the URL printed by Vite. The dev and preview servers forward `/api/*` to `http://127.0.0.1:8000` and strip the `/api` prefix. Set `ALTAS_API_PROXY_TARGET` before starting Vite if the backend uses a different address.
+
+The UI submits a repository, polls its job status, and enables questions once the index is ready. Findings link to exact GitHub file lines at the indexed commit, and uncertainty appears under **Open questions**. The browser keeps the active job in session storage and the visible transcript in memory. Each question is sent independently.
+
+Run `npm run build` from `frontend` to produce `frontend/dist`. A same-origin deployment can serve those assets through Nginx and strip `/api` when forwarding API requests. For a separate API origin, set `VITE_API_BASE_URL` at build time and pass the frontend origin to the Python server with `--allow-origin`.
+
 ## What was verified
 
 - Temporary Git fixtures covered file URLs, branch/tag/SHA selection, tracked-file filtering, Python encodings, decorated and nested functions, multiline imports, malformed source, and exact source spans.
-- Real ChromaDB and MiniLM verified semantic retrieval, source persistence, and commit isolation across revisions. SQLite exact lookup, rank fusion, empty snapshots, failed-build cleanup, and concurrent publication were also exercised. BM25S was substituted in these tests because the package was unavailable in the local wheel cache and PyPI DNS resolution failed.
+- Real ChromaDB and MiniLM verified semantic retrieval, source persistence, and commit isolation across revisions. SQLite exact lookup, rank fusion, empty snapshots, failed-build cleanup, and concurrent publication were also exercised. The original retrieval fixture substituted BM25S. The later API fixture exercised real BM25S from the workspace virtual environment.
 - The real OpenAI Python SDK was exercised over a mocked Groq HTTP transport. The fixture checked the endpoint and request body, evidence from two commits, valid and fabricated citations, clipped snippets, empty evidence, and provider errors. Live Groq verification remains open because the workspace could not resolve the API hostname.
+- The API fixture exercised submit, poll, and question routes with a local Git fixture and the real indexing and retrieval engine. It checked canonical URLs, CORS, failure statuses, commit isolation, and persisted job status. The GitHub transport and Groq response were simulated.
+- The frontend production build passed. A DOM fixture with mocked API responses exercised URL validation, status polling and retry, the question form and retry, commit-linked citations, and active-job restoration. Browser preview verification remains open.
 - These were temporary verification scripts. There is currently no committed automated test suite.
 
 ## Remaining work and scope
 
-- Run an end-to-end smoke test with the real BM25S package and Groq API in a network-enabled environment. Use a small repository whose source can be sent to Groq.
+- Run an HTTP smoke test on a listening port with a public GitHub repository and the live Groq API in a network-enabled environment.
 - Current retrieval covers Python function bodies and methods. Classes and imports are available as ingestion metadata. The broader roadmap includes class, documentation, and configuration chunks, long-function splitting, cross-reference expansion, and additional languages.
-- CLI and Python functions are the current entry points. Any HTTP service or UI is future work.
+- The frontend displays the current transcript. Multi-turn reasoning and durable conversation history are future work.

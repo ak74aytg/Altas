@@ -1,5 +1,9 @@
 Milestone 1: GitHub Repository Intelligence
 
+## Current project status
+
+The current project is a local Python CLI and library for repository ingestion, indexing, search, and code explanations. The frontend and project HTTP API have been reverted and are not part of the current implementation. The connected application interface below is a product concept for possible future work; it is not available in this version. GitHub URLs can still be ingested through the Git CLI workflow described below.
+
 Our first milestone is to build an AI-powered Codebase Intelligence Engine that can ingest a real software repository, understand its structure, find relevant code, and explain implementations with verifiable references.
 
 It will understand code boundaries, combine semantic search with exact symbol matching, track repository revisions, and identify relationships between components.
@@ -18,7 +22,7 @@ They need answers to questions such as:
 
 Altas aims to shorten that discovery process, while giving engineers the original code evidence needed to verify its explanations.
 
-What the user experiences
+Illustrative future application experience
 
 
 Repository connected Illustrative application interface

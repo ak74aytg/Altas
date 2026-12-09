@@ -1,4 +1,4 @@
-"""Clone a Git repository and read tracked Python files from one commit."""
+"""Clone a Git repository and read tracked source files from one commit."""
 
 import os
 import subprocess
@@ -11,18 +11,13 @@ from tempfile import TemporaryDirectory
 from langchain_community.document_loaders.generic import GenericLoader
 from langchain_core.document_loaders import BaseBlobParser
 from langchain_core.documents import Document
+from tree_sitter_language_pack import detect_language as detect_language_from_path
 
-from .python_ast import PythonFile, parse_python
 
 
 class IngestionError(Exception):
     """A repository could not be acquired or read."""
 
-
-@dataclass
-class RepositorySnapshot:
-    commit_sha: str
-    files: list[PythonFile]
 
 
 class _SourceBlobParser(BaseBlobParser):
@@ -54,7 +49,7 @@ def _git_env() -> dict[str, str]:
     return env
 
 
-def _python_paths(repository: Path, commit_sha: str) -> Iterator[str]:
+def _source_paths(repository: Path, commit_sha: str) -> Iterator[str]:
     tree = _git(
         ["-C", str(repository), "ls-tree", "-r", "-z", commit_sha],
         "Could not list files in the selected commit.",
@@ -67,20 +62,20 @@ def _python_paths(repository: Path, commit_sha: str) -> Iterator[str]:
         if mode not in (b"100644", b"100755"):
             continue
         path = os.fsdecode(raw_path)
-        if PurePosixPath(path).suffix in (".py", ".pyi"):
+        if detect_language_from_path(path) is not None:
             yield path
 
 
-def _python_sources(repository: Path, commit_sha: str) -> Iterator[tuple[str, bytes]]:
+def _source_files(repository: Path, commit_sha: str) -> Iterator[tuple[str, bytes]]:
     parser = _SourceBlobParser()
-    for path in _python_paths(repository, commit_sha):
+    for path in _source_paths(repository, commit_sha):
         try:
             documents = GenericLoader.from_filesystem(
                 repository / path,
                 parser=parser,
             ).load()
         except (OSError, ValueError) as error:
-            raise IngestionError(f"Could not read Python source {path!r}.") from error
+            raise IngestionError(f"Could not read source file {path!r}.") from error
         if len(documents) != 1:
             raise IngestionError(f"Expected one source document for {path!r}.")
         # Reverse the parser's surrogateescape decode so existing Python encoding
@@ -92,7 +87,7 @@ def _python_sources(repository: Path, commit_sha: str) -> Iterator[tuple[str, by
 def open_repository(
     repository_url: str, ref: str | None = None
 ) -> Iterator[tuple[str, Iterator[tuple[str, bytes]]]]:
-    """Yield a pinned commit and its tracked Python sources from a temporary checkout."""
+    """Yield a pinned commit and its tracked Tree-sitter-supported source files."""
     if not repository_url or "\0" in repository_url:
         raise IngestionError("A valid Git repository URL or local path is required.")
     if ref is not None and (not ref or "\0" in ref):
@@ -117,10 +112,5 @@ def open_repository(
             f"Could not check out commit {commit_sha}.",
         )
 
-        yield commit_sha, _python_sources(clone, commit_sha)
+        yield commit_sha, _source_files(clone, commit_sha)
 
-
-def ingest_repository(repository_url: str, ref: str | None = None) -> RepositorySnapshot:
-    """Analyze tracked .py and .pyi files at HEAD or a selected Git ref."""
-    with open_repository(repository_url, ref) as (commit_sha, sources):
-        return RepositorySnapshot(commit_sha, [parse_python(path, content) for path, content in sources])

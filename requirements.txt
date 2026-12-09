@@ -1,5 +1,6 @@
 bm25s>=0.3.16,<0.4
 chromadb>=1.5.9,<2
+chonkie[code]>=1.7,<2
 langchain-community>=0.3,<1
 openai>=1.60,<4
 sentence-transformers>=3,<7

@@ -32,25 +32,23 @@ class IndexedCommit:
 
 
 @dataclass(frozen=True)
-class FunctionReference:
+class CodeReference:
     path: str
-    name: str
-    qualified_name: str
+    language: str
     start_line: int
     end_line: int
-    exact_match: bool
     score: float
 
 
 @dataclass(frozen=True)
 class SearchResults:
     commit_sha: str
-    results: list[FunctionReference]
+    results: list[CodeReference]
 
 
 @dataclass(frozen=True)
-class FunctionEvidence:
-    reference: FunctionReference
+class CodeEvidence:
+    reference: CodeReference
     source: str
 
 
@@ -110,15 +108,14 @@ def _fuse_rankings(*rankings: list[int]) -> dict[int, float]:
     return scores
 
 
-def _rank_functions(
+def _rank_chunks(
     repository: str,
     commit_sha: str,
     query: str,
     *,
     index_dir: Path,
     limit: int,
-    exact: bool,
-) -> tuple[Path, str, dict[int, FunctionReference]]:
+) -> tuple[Path, str, dict[int, CodeReference]]:
     if not COMMIT_SHA.fullmatch(commit_sha):
         raise SearchError("Use the full commit SHA returned by the index command.")
     if not query.strip() or limit < 1:
@@ -131,30 +128,24 @@ def _rank_functions(
 
     with open_catalog(target) as database:
         snapshot = _load_snapshot(database, commit_sha)
-        symbol = unicodedata.normalize("NFKC", query.strip("`").removesuffix("()"))
-        exact_ids = exact_symbol_ids(database, symbol)
         scores = {}
-        if snapshot.function_count and not exact:
-            candidates = min(snapshot.function_count, max(50, limit * 5))
+        if snapshot.chunk_count:
+            candidates = min(snapshot.chunk_count, max(50, limit * 5))
             scores = _fuse_rankings(
                 lexical_ids(target, query, candidates),
                 semantic_ids(target, commit_sha, query, candidates),
             )
-        ranked = sorted(
-            exact_ids | scores.keys(), key=lambda item: (item not in exact_ids, -scores.get(item, 0.0), item)
-        )
+        ranked = sorted(scores, key=lambda item: (-scores[item], item))
         results = {}
         for chunk_id in ranked[:limit]:
-            row = database.execute("SELECT * FROM functions WHERE id = ?", (chunk_id,)).fetchone()
+            row = database.execute("SELECT * FROM chunks WHERE id = ?", (chunk_id,)).fetchone()
             if row is None:
-                raise SearchError(f"The search indexes for {commit_sha} disagree with the symbol catalog.")
-            results[chunk_id] = FunctionReference(
+                raise SearchError(f"The search indexes for {commit_sha} disagree with the chunk catalog.")
+            results[chunk_id] = CodeReference(
                 path=row["path"].decode("utf-8", "surrogatepass"),
-                name=row["name"],
-                qualified_name=row["qualified_name"],
+                language=row["language"],
                 start_line=row["start_line"],
                 end_line=row["end_line"],
-                exact_match=chunk_id in exact_ids,
                 score=scores.get(chunk_id, 0.0),
             )
     return target, commit_sha, results
@@ -167,23 +158,20 @@ def search_functions(
     *,
     index_dir: Path = DEFAULT_INDEX_DIR,
     limit: int = 10,
-    exact: bool = False,
 ) -> SearchResults:
-    """Return exact or hybrid search results from a single indexed Git commit."""
-    _, commit_sha, ranked = _rank_functions(repository, commit_sha, query, index_dir=index_dir, limit=limit, exact=exact)
+    """Return hybrid code-chunk results for one indexed commit."""
+    _, commit_sha, ranked = _rank_chunks(repository, commit_sha, query, index_dir=index_dir, limit=limit)
     return SearchResults(commit_sha, list(ranked.values()))
 
 
 def search_evidence(
     repository: str, commit_sha: str, query: str, *, index_dir: Path = DEFAULT_INDEX_DIR, limit: int = 6
-) -> tuple[str, list[FunctionEvidence]]:
+) -> tuple[str, list[CodeEvidence]]:
     """Return ranked references together with their original indexed source."""
-    target, commit_sha, ranked = _rank_functions(
-        repository, commit_sha, query, index_dir=index_dir, limit=limit, exact=False
-    )
+    target, commit_sha, ranked = _rank_chunks(repository, commit_sha, query, index_dir=index_dir, limit=limit)
     if not ranked:
         return commit_sha, []
     documents = source_documents(target, commit_sha, list(ranked))
     if documents.keys() != ranked.keys():
-        raise SearchError(f"The indexed sources for {commit_sha} disagree with the symbol catalog.")
-    return commit_sha, [FunctionEvidence(reference, documents[chunk_id]) for chunk_id, reference in ranked.items()]
+        raise SearchError(f"The indexed sources for {commit_sha} disagree with the chunk catalog.")
+    return commit_sha, [CodeEvidence(reference, documents[chunk_id]) for chunk_id, reference in ranked.items()]

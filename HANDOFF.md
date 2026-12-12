@@ -52,6 +52,32 @@ Set `GROQ_API_KEY` in the process environment before running `explain` on a comm
 
 The baseline commit tracks a file named `.env` despite its ignore entry. Keep credential values out of handoffs, prompts, and command examples.
 
+## HTTP API (frontend-phase-2 branch)
+
+[app/api/__main__.py](app/api/__main__.py) starts the aiohttp service on `http://127.0.0.1:8000`. [service.py](app/api/service.py) defines the routes and [jobs.py](app/api/jobs.py) tracks indexing jobs in `api-jobs-v2.sqlite3` under the index directory. Run one API process per index directory and set `GROQ_API_KEY` in its environment for questions.
+
+```bash
+python3 -m app.api            # --port, --index-dir, --allow-origin (repeatable)
+```
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /health` | `200` with `status: ok`. |
+| `POST /repositories` | `202` with the job and a `Location` header. Body: `{"repository_url": "https://github.com/owner/repo"}`. Shallow-clones the default branch after GitHub confirms anonymous access. |
+| `GET /repositories/{id}` | Status `queued`, `indexing`, `ready`, or `failed`. A ready job includes `commit_sha`, `chunk_count`, and `languages` (chunk count per language, largest first). |
+| `POST /repositories/{id}/search` | Body `{"query": "..."}`. Returns `search_functions()` output (up to 20 ranked chunk references with `path`, `language`, line range, and fused score). |
+| `POST /repositories/{id}/questions` | Body `{"question": "..."}`. Returns the `explain_feature()` JSON for the job's commit. |
+
+Invalid fields return `422`, unknown jobs `404`, jobs that are not ready `409`, capacity limits `429`, Groq errors `502`, and missing snapshots `503`.
+
+## React frontend (frontend-phase-2 branch)
+
+```bash
+cd frontend && npm install && npm run dev
+```
+
+Vite forwards `/api/*` to `http://127.0.0.1:8000` (override with `ALTAS_API_PROXY_TARGET`) and strips the `/api` prefix. The UI submits a public GitHub repository, polls status, and shows the chunk count, commit, and language breakdown. The chat panel has two modes: **Ask** sends questions to the explanation endpoint, and **Search** shows ranked code chunks. Every reference links to exact GitHub lines at the indexed commit. `npm run build` produces `frontend/dist`. For a separate API origin, set `VITE_API_BASE_URL` at build time and pass the frontend origin to the API with `--allow-origin`.
+
 ## What was verified
 
 - Temporary Git fixtures covered file URLs, branch/tag/SHA selection, tracked-file filtering, Python encodings, decorated and nested functions, multiline imports, malformed source, and exact source spans.
@@ -63,4 +89,4 @@ The baseline commit tracks a file named `.env` despite its ignore entry. Keep cr
 
 - Run an end-to-end smoke test with the real BM25S package and Groq API in a network-enabled environment. Use a small repository whose source can be sent to Groq.
 - Retrieval covers code files with extensions recognized by Tree-sitter Language Pack and uses hybrid lexical and semantic ranking.
-- CLI and Python functions are the current entry points. Any HTTP service or UI is future work.
+- On this branch the HTTP API and React frontend wrap the engine. Multi-turn reasoning and durable conversation history are future work.

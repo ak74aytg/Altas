@@ -1,3 +1,4 @@
 .env
 venv/
 .altas/
+__pycache__/

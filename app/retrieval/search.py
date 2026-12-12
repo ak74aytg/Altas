@@ -72,10 +72,10 @@ def _load_snapshot(database: sqlite3.Connection, commit_sha: str) -> IndexedComm
 
 
 def index_repository(
-    repository: str, ref: str | None = None, *, index_dir: Path = DEFAULT_INDEX_DIR
+    repository: str, ref: str | None = None, *, index_dir: Path = DEFAULT_INDEX_DIR, public_github: bool = False
 ) -> IndexedCommit:
     """Build a persistent index for the revision and publish it once complete."""
-    with open_repository(repository, ref) as (commit_sha, sources):
+    with open_repository(repository, ref, public_github=public_github) as (commit_sha, sources):
         target = _index_path(index_dir, repository, commit_sha)
         if target.exists():
             with open_catalog(target) as database:
@@ -98,6 +98,18 @@ def index_repository(
             with open_catalog(target) as database:
                 return _load_snapshot(database, commit_sha)
     return IndexedCommit(commit_sha, len(chunks))
+
+
+def language_summary(repository: str, commit_sha: str, *, index_dir: Path = DEFAULT_INDEX_DIR) -> dict[str, int]:
+    """Return the chunk count per language for an indexed commit, largest first."""
+    target = _index_path(index_dir, repository, commit_sha.lower())
+    if not target.is_dir():
+        raise SearchError(f"Commit {commit_sha} is not indexed for this repository.")
+    with open_catalog(target) as database:
+        rows = database.execute(
+            "SELECT language, COUNT(*) AS count FROM chunks GROUP BY language ORDER BY count DESC, language"
+        ).fetchall()
+    return {row["language"]: row["count"] for row in rows}
 
 
 def _fuse_rankings(*rankings: list[int]) -> dict[int, float]:

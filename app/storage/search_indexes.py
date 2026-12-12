@@ -5,10 +5,10 @@ from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 
-from app.ingestion.chunks import FunctionChunk
+from app.ingestion.chunks import CodeChunk
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-COLLECTION = "python-functions"
+COLLECTION = "code-chunks-v2"
 WORD = re.compile(r"\w+")
 IDENTIFIER_BOUNDARY = re.compile(r"_+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
@@ -39,12 +39,12 @@ def _chroma(directory: Path):
     return chromadb.PersistentClient(path=str(directory / "chroma"), settings=Settings(anonymized_telemetry=False))
 
 
-def write_search_indexes(directory: Path, commit_sha: str, chunks: Sequence[FunctionChunk]) -> None:
+def write_search_indexes(directory: Path, commit_sha: str, chunks: Sequence[CodeChunk]) -> None:
     import bm25s
 
     lexical = bm25s.BM25(method="lucene")
     lexical.index(
-        [_tokens(f"{chunk.path}\n{chunk.function.qualified_name}\n{chunk.source}") for chunk in chunks],
+        [_tokens(f"{chunk.path}\n{chunk.language}\n{chunk.source}") for chunk in chunks],
         show_progress=False,
     )
     lexical.save(directory / "bm25s")
@@ -57,13 +57,16 @@ def write_search_indexes(directory: Path, commit_sha: str, chunks: Sequence[Func
         batch_size = min(64, client.get_max_batch_size())
         for start in range(0, len(chunks), batch_size):
             batch = chunks[start:start + batch_size]
-            texts = [f"{chunk.function.qualified_name}\n{chunk.source}" for chunk in batch]
+            texts = [f"{chunk.language}\n{chunk.path}\n{chunk.source}" for chunk in batch]
             embeddings = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
             collection.add(
                 ids=[str(index) for index in range(start, start + len(batch))],
                 embeddings=embeddings.tolist(),
                 documents=[chunk.source for chunk in batch],
-                metadatas=[{"commit_sha": commit_sha} for _ in batch],
+                metadatas=[
+                    {"commit_sha": commit_sha, "language": chunk.language, "path": chunk.path}
+                    for chunk in batch
+                ],
             )
 
 

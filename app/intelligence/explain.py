@@ -5,7 +5,7 @@ import os
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from app.retrieval.search import DEFAULT_INDEX_DIR, FunctionEvidence, search_evidence
+from app.retrieval.search import DEFAULT_INDEX_DIR, CodeEvidence, search_evidence
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-20b"
@@ -30,7 +30,7 @@ class ExplanationError(Exception):
 @dataclass(frozen=True)
 class FileReference:
     path: str
-    qualified_name: str
+    language: str
     start_line: int
     end_line: int
 
@@ -77,15 +77,15 @@ RESPONSE_SCHEMA = _object_schema(
 )
 
 
-def _prepare_snippets(evidence: list[FunctionEvidence]) -> tuple[dict[str, _Snippet], bool]:
+def _prepare_snippets(evidence: list[CodeEvidence]) -> tuple[dict[str, _Snippet], bool]:
     snippets = {}
     limited = False
     remaining = MAX_EVIDENCE_CHARACTERS
     for position, item in enumerate(evidence, start=1):
         reference = item.reference
-        lines = item.source.split("\n")
+        lines = item.source.splitlines()
         if len(lines) != reference.end_line - reference.start_line + 1:
-            raise ExplanationError("Indexed source line counts disagree with the symbol catalog.")
+            raise ExplanationError("Indexed source line counts disagree with the chunk catalog.")
 
         numbered_lines = []
         budget = min(remaining, MAX_SNIPPET_CHARACTERS)
@@ -104,7 +104,7 @@ def _prepare_snippets(evidence: list[FunctionEvidence]) -> tuple[dict[str, _Snip
             snippets[f"E{position}"] = _Snippet(
                 reference=FileReference(
                     path=reference.path,
-                    qualified_name=reference.qualified_name,
+                    language=reference.language,
                     start_line=reference.start_line,
                     end_line=reference.start_line + len(numbered_lines) - 1,
                 ),
@@ -202,7 +202,7 @@ def explain_feature(
     if limited:
         uncertainty.append("Some retrieved source exceeded the prompt budget, so parts of the implementation may be missing.")
     if not snippets:
-        uncertainty.append("No indexed Python function excerpts were available to explain this feature.")
+        uncertainty.append("No indexed source-code excerpts were available to explain this feature.")
         return Explanation(commit_sha, question, [], uncertainty)
 
     reply = _request_explanation(commit_sha, question, snippets)

@@ -1,9 +1,8 @@
-"""Index Git commits and return ranked references into indexed Python source."""
+"""Index Git commits and return ranked references into source-code chunks."""
 
 import errno
 import re
 import sqlite3
-import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
@@ -12,10 +11,10 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-from app.ingestion.chunks import function_chunks
+from app.ingestion.chunks import code_chunks
 from app.ingestion.repository import open_repository
 from app.storage.search_indexes import lexical_ids, semantic_ids, source_documents, write_search_indexes
-from app.storage.symbols import SCHEMA_VERSION, exact_symbol_ids, open_catalog, write_catalog
+from app.storage.symbols import SCHEMA_VERSION, open_catalog, write_catalog
 
 DEFAULT_INDEX_DIR = Path(".altas")
 COMMIT_SHA = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
@@ -29,7 +28,7 @@ class SearchError(Exception):
 @dataclass(frozen=True)
 class IndexedCommit:
     commit_sha: str
-    function_count: int
+    chunk_count: int
 
 
 @dataclass(frozen=True)
@@ -64,14 +63,14 @@ def _index_path(index_dir: Path, repository: str, commit_sha: str) -> Path:
     elif ":" not in repository.partition("/")[0] or Path(repository).drive:
         identity = Path(repository).resolve().as_uri()
     repository_key = sha256(identity.encode("utf-8", "surrogatepass")).hexdigest()
-    return index_dir.resolve() / repository_key / commit_sha
+    return index_dir.resolve() / "code-chunks-v2" / repository_key / commit_sha
 
 
 def _load_snapshot(database: sqlite3.Connection, commit_sha: str) -> IndexedCommit:
-    snapshot = database.execute("SELECT version, commit_sha, function_count FROM snapshot").fetchone()
+    snapshot = database.execute("SELECT version, commit_sha, chunk_count FROM snapshot").fetchone()
     if snapshot is None or snapshot["version"] != SCHEMA_VERSION or snapshot["commit_sha"] != commit_sha:
         raise SearchError(f"The index for {commit_sha} is incompatible or incomplete.")
-    return IndexedCommit(commit_sha, snapshot["function_count"])
+    return IndexedCommit(commit_sha, snapshot["chunk_count"])
 
 
 def index_repository(
@@ -83,7 +82,7 @@ def index_repository(
         if target.exists():
             with open_catalog(target) as database:
                 return _load_snapshot(database, commit_sha)
-        chunks = list(function_chunks(sources))
+        chunks = list(code_chunks(sources))
 
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".build-", dir=target.parent) as temporary:

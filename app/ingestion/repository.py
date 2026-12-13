@@ -17,6 +17,10 @@ from tree_sitter_language_pack import detect_language as detect_language_from_pa
 
 
 
+# Documentation outranked source code in retrieval, so Markdown files are not indexed.
+EXCLUDED_LANGUAGES = frozenset({"markdown"})
+
+
 class IngestionError(Exception):
     """A repository could not be acquired or read."""
 
@@ -120,7 +124,8 @@ def _source_paths(repository: Path, commit_sha: str) -> Iterator[str]:
         if mode not in (b"100644", b"100755"):
             continue
         path = os.fsdecode(raw_path)
-        if detect_language_from_path(path) is not None:
+        language = detect_language_from_path(path)
+        if language is not None and language not in EXCLUDED_LANGUAGES:
             yield path
 
 

@@ -61,7 +61,8 @@ def _index_path(index_dir: Path, repository: str, commit_sha: str) -> Path:
     elif ":" not in repository.partition("/")[0] or Path(repository).drive:
         identity = Path(repository).resolve().as_uri()
     repository_key = sha256(identity.encode("utf-8", "surrogatepass")).hexdigest()
-    return index_dir.resolve() / "code-chunks-v2" / repository_key / commit_sha
+    # v3 excludes Markdown; a new directory keeps v2 snapshots that still contain it from being reused.
+    return index_dir.resolve() / "code-chunks-v3" / repository_key / commit_sha
 
 
 def _load_snapshot(database: sqlite3.Connection, commit_sha: str) -> IndexedCommit:
